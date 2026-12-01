@@ -1,3 +1,6 @@
+from http import HTTPStatus
+
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +13,15 @@ from app.services.yandex_api import create_simple_report
 router = APIRouter()
 
 
+def check_projects_exist(projects: list) -> None:
+    """Проверяет, что список проектов не пуст."""
+    if not projects:
+        raise HTTPException(
+            status_code=HTTPStatus.NOT_FOUND,
+            detail="Нет закрытых проектов для формирования отчёта",
+        )
+
+
 @router.post(
     '/',
     response_model=str,
@@ -20,26 +32,17 @@ async def get_report(
     session: AsyncSession = Depends(get_async_session),
     yandex_client: YandexDiskClient = Depends(get_yandex_client)
 ) -> str:
-    """
-    Создание отчёта в Excel-файле на Яндекс Диске
-    """
+    """Создаёт отчёт в Excel-файле на Яндекс Диске."""
+    projects = await charity_project_crud.get_projects_by_completion_rate(
+        session
+    )
+    check_projects_exist(projects)
+
     try:
-        projects = await charity_project_crud.get_projects_by_completion_rate(
-            session
-        )
-
-        if not projects:
-            raise HTTPException(
-                status_code=404,
-                detail="Нет закрытых проектов для формирования отчёта"
-            )
-
         public_url = await create_simple_report(projects, yandex_client)
         return public_url
-    except HTTPException:
-        raise
-    except Exception as e:
+    except (httpx.HTTPError, ValueError, IOError) as e:
         raise HTTPException(
-            status_code=500,
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail=f"Ошибка при создании отчёта: {str(e)}"
         )
